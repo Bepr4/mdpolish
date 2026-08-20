@@ -1,0 +1,9 @@
+# 数据与产物
+
+*.cleaned.md
+report.json
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.egg-info/
