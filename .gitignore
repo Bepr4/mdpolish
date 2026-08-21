@@ -1,9 +1,30 @@
-# 数据与产物
+# Python and local tools
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
 
+# Real documents and private datasets
+data/
+datasets/
+uploads/
+*.pdf
+*.doc
+*.docx
+
+# Generated and experimental outputs
+artifacts/
+outputs/
+experiments/
 *.cleaned.md
 report.json
-__pycache__/
-*.pyc
-.venv/
-dist/
-*.egg-info/
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/

@@ -1,93 +1,111 @@
 # govdoc-md-cleaner
 
-政务文档（招标 / 投标 / 采购 / 合同）**PDF→Markdown 产物**的规则化清洗工具。
+实验室共用的 Markdown 清洗研究与基础工具库。仓库名沿用了最初的 GovDoc 场景，但项目不属于 GovDoc
+专用组件，也不只服务政务文档。
 
-上游解析管线（MinerU / OCR）把 PDF 转成 Markdown 后，会带入大量非正文噪音：
-逐页重复的页眉页脚、页码行、目录点线、死链图片引用、压成单行的 HTML 表格、
-行尾硬换行双空格，以及 OCR 重复崩坏段。本工具用一套 **YAML 声明、按序应用、
-逐条统计** 的规则把它们清掉，输出可直接进入比对 / RAG / 审核管线的干净 Markdown。
+本仓库面向实验室内不同项目复用，用于清洗 PDF、DOCX、OCR、网页等上游管线生成的 Markdown，统一解决
+格式噪声、结构损坏、内容异常、来源追踪和多用途派生问题。各项目共享通用清洗能力，再通过独立配置或
+profile 表达论文、政务文档、RAG、文档对比等不同需求。
 
-## 数据来源
+仓库当前仍处于研究和方案设计阶段：用于澄清问题、记录设计选择、积累可复核证据，并在方案获得确认后
+再建立实现。它目前不是可安装的 Python 包，也不提供命令行工具或生产接口。
 
-清洗目标为 `/home/lihaoze/gov_test_data`（律所上传的真实政务文件的筛选子集，
-详见其 `compare/readme.md`），未来会持续接入更多批次的 Markdown 文件。
-**本项目只包含清洗代码与规则，不包含任何业务数据**——测试数据不入库。
+## 当前阶段
 
-## 清洗规则（rules/default.yaml）
+2026-08-20 已完成仓库重置与最小文档治理骨架：
 
-| 顺序 | 规则 | 处理对象 | 示例 |
-|---|---|---|---|
-| 10 | `strip_page_lines` | 页码行 | `第 3 页 共 53 页`、`第4页共4页`、`Page 3 of 10`、`- 4 -` |
-| 20 | `strip_repeated_short_lines` | 页眉页脚 + OCR 崩坏 | 全篇重复 ≥3 次的短行；连续刷屏 ≥5 次（实测"审计程序"×1359） |
-| 30 | `strip_toc_dots` | 目录点线 | `第一章 投标邀请函 ………… 2` → 保留标题，删点线页码 |
-| 40 | `drop_images` | 死链图片 | `![](images/xxx.jpg)`、base64 内嵌图 |
-| 50 | `normalize_tables` | HTML 表格 | `<table><tr><td>…` 单行压缩 → Markdown 管道表格 |
-| 60 | `strip_stray_html` | 散落标签 | `<br/>` |
-| 70 | `rstrip_lines` | 行尾空白 | MinerU 每行行尾的双空格硬换行 |
-| 80 | `collapse_blank_lines` | 空行折叠 | 连续空行 → 1 行；裁掉文首文末 |
+- 原有 Python 实现、YAML 规则、测试和打包配置已经移除；
+- `AGENTS.md` 与 `CLAUDE.md` 提供同步的协作规则；
+- `research-wiki/` 按文档生命周期区分设计、说明、参考、指南和草稿；
+- `research-wiki/design/0001-repository-foundation.md` 记录本次基础架构选择。
+- `research-wiki/reference/GOVDOC_SAAS_CLEANING_SCOPE.md` 保存 45 份外部测试 Markdown 的只读问题审计；
+- `research-wiki/scratch/markdown-cleaning-ecosystem-research-2026-08-20.md` 完成首轮生态与架构调研。
+- 2026-08-21 完成师姐项目（ClinDB-ReviewBench）5 份论文 Markdown 的问题审计
+  （`research-wiki/scratch/data-5papers-cleaning-audit-2026-08-21.md`），并确定其第一版清洗范围
+  （`research-wiki/reference/CLINDB_REVIEWBENCH_CLEANING_SCOPE.md`，9 类确定性规则）。
+- 2026-08-21 明确本项目定位为实验室共用库；GovDoc 和论文清洗都是使用场景，不是核心边界。
 
-### 防误伤设计（来自真实数据踩坑）
+当前没有清洗算法、可执行命令、运行依赖、测试套件或已批准的输入输出契约。调研报告中的技术组合、
+内部 IR、profiles 和实施路线均是候选方案，尚未批准。
+目录存在只代表文档落点已经建立，不代表相应能力已经完成。
 
-- **protect 正则**：`投标人：（公章）`、`法定代表人签名:`、`日期: 年 月 日`、
-  `致：xxx`、声明函结尾句——标书里逐章重复，**是正文模板不是页眉**，默认保护。
-- **内容形态豁免**：编号条款 `（1）…`、`1、…`、`一、…`、列表/表格行、
-  `乙方：xxx` 字段行——平行结构天然重复，引擎侧直接不参与页眉判定。
-- **burst 检测**：同一短行连续刷屏 ≥5 次（间隔 ≤2 行）判为 OCR 重复崩坏，
-  直接删除（003-10 案例出现"审计程序"连续 1359 行）。
+## 服务对象与复用目标
 
-## 安装
+当前已经明确的使用场景包括：
 
-```bash
-pip install -e .   # 或直接 python -m cleaner.cli（仅需 PyYAML）
-```
+- **论文清洗**：`data/` 中现有内容来自师姐的项目，包含论文 PDF 的 Markdown、JSON、图片等转换产物；
+- **GovDoc**：政务、招投标、采购、合同等文档的清洗、比对和 RAG 前处理；
+- **未来实验室项目**：后续可以继续接入其他需要 Markdown 质量检查、规范化或用途派生的项目数据。
 
-## 使用
+当前用例只用于发现真实问题和验证通用能力，不能反过来限定库的设计。核心代码不得依赖论文 DOI、
+GovDoc 目录、具体客户名称或某一转换器的固定输出路径。
 
-```bash
-# 单文件：清洗 + 打印统计
-md-clean single input.md -o output.md --diff
+## 面向复用的设计原则
 
-# 批量：递归清洗目录下所有 .md，输出到平行目录 + JSON 报告
-md-clean batch /path/to/uploads -o /path/to/uploads_cleaned \
-    --pattern "*.md" --report report.json
+- **通用核心**：编码检查、Markdown/HTML 结构解析、异常检测、可审计变换、资产校验和来源追踪；
+- **输入适配器**：不同 PDF/OCR/DOCX/HTML 转换器通过 adapter 接入，不把某个上游工具写死；
+- **项目 profile**：论文、GovDoc、对比、RAG、公开脱敏等规则独立组合，不互相污染默认行为；
+- **保真优先**：不确定内容默认保留或进入人工确认，不能为了格式整齐改写业务或学术内容；
+- **可复现**：规则、配置、输入哈希、输出和每次变更都可以追踪；
+- **可扩展**：新增项目应主要增加 adapter、detector、transformer 或 profile，而不是复制一套清洗器。
 
-# 用自定义规则集（复制 default.yaml 改参数即可）
-md-clean batch uploads/ --rules rules/strict.yaml
-```
+## `data/` 的职责
 
-`--diff` 输出 unified diff，`report.json` 记录每个文件每条规则的命中数，
-清洗过程完全可审计、可回滚（重跑即得原结果的对照）。
+`data/` 是实验室项目的本地数据工作区。当前存放师姐论文清洗项目的输入和转换产物，未来可能继续加入
+其他项目的数据。新增数据时应逐步按项目命名空间组织，例如 `data/<project_id>/...`，避免不同项目的
+输入、产物和评测结果混在一起。
 
-## 项目结构
+数据目录与通用库保持以下边界：
 
-```
+- `data/` 已被 Git 忽略，不作为库源码、公开 fixture 或发布包的一部分；
+- 默认把项目数据视为只读输入，清洗结果写到独立输出位置，不覆盖原文件；
+- 数据可以推动通用规则设计，但项目专属规则必须进入对应 profile；
+- 测试需要的公开样例应单独制作脱敏、最小化 fixture，不能直接复制真实项目文档；
+- `/home/lihaoze/gov_test_data` 等仓库外真实材料同样保持只读，不复制、不修改、不提交。
+
+任何清洗语义、规则格式、评估指标、代码目录或运行依赖，都应先形成设计记录并获得确认。研究结果进入
+具体项目或生产系统前，还需要在使用方范围内独立验证。
+
+## 目录结构
+
+```text
 govdoc-md-cleaner/
-├── cleaner/
-│   ├── cleaner.py     # 引擎：按序应用规则，输出 CleanResult(text, stats)
-│   ├── rules.py       # 规则实现 + REGISTRY + YAML 加载
-│   └── cli.py         # single / batch 两个子命令
-├── rules/
-│   └── default.yaml   # 默认规则集（顺序、开关、参数、protect 列表）
-├── tests/
-│   └── test_rules.py  # 每条规则的最小样例 + 防误伤回归
-└── docs/
-    └── RULES.md       # 规则编写指南（新增规则的方法）
+├── AGENTS.md
+├── CLAUDE.md
+├── README.md
+├── data/                   # 本地项目数据；Git 忽略，未来按项目分区
+└── research-wiki/
+    ├── README.md
+    ├── design/       # 方案选择与冻结决策
+    ├── explanation/  # 当前有效机制及原因
+    ├── reference/    # 需要准确查询的稳定事实
+    ├── guides/       # 已实际验证的操作步骤
+    └── scratch/      # 调研笔记和未收敛草稿
 ```
 
-## 新增一条规则
+## 开始工作
 
-1. `cleaner/rules.py`：实现 `_your_rule(text, params, stats) -> text`，注册进 `REGISTRY`；
-2. `rules/default.yaml`：追加 `- name: your_rule / order: / params:`；
-3. `tests/test_rules.py`：加一个真实数据浓缩出的最小样例。
+进入仓库后依次阅读：
 
-原则：**规则只删噪音不删正文**；拿不准的形态默认保留，靠 protect/exempt 收紧。
+1. 本文件，确认当前阶段；
+2. `AGENTS.md` 或 `CLAUDE.md`，确认协作与安全边界；
+3. `research-wiki/README.md`，确认文档应放在哪里；
+4. 与任务直接相关的 `research-wiki/design/` 记录。
 
-## 测试
+下一项实质工作开始前，应以现有论文数据、GovDoc 审计和生态调研为输入新增下一编号的 design，明确
+通用核心与项目 profile 的边界、第一阶段范围、技术选型、输入输出、验证方法和非目标，并等待批准。
+
+## 当前可用检查
 
 ```bash
-python -m unittest discover tests -v
+# 两份 Agent 入口除标题外必须一致；无输出且退出码为 0 表示通过
+diff -u <(tail -n +2 AGENTS.md) <(tail -n +2 CLAUDE.md)
+
+# 查看当前 Wiki 中实际存在的文档
+find research-wiki -maxdepth 2 -type f | sort
+
+# 检查本地变更
+git status --short
 ```
 
-## License
-
-MIT
+当前没有测试命令；在真实实现和测试体系获批并落地前，不应声明测试通过。
