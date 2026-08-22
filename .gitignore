@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.claude/scratch/
 dist/
 build/
 *.egg-info/
@@ -23,6 +24,9 @@ outputs/
 experiments/
 *.cleaned.md
 report.json
+
+# Local third-party research checkouts
+/reference/
 
 # Editor and operating-system files
 .DS_Store
