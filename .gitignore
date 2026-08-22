@@ -24,6 +24,9 @@ experiments/
 *.cleaned.md
 report.json
 
+# Local third-party research checkouts
+/reference/
+
 # Editor and operating-system files
 .DS_Store
 .idea/
