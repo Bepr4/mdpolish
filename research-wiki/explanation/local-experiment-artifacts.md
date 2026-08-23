@@ -29,7 +29,8 @@ experiment.py
 - `artifact_store.py` 不理解清洗规则，只把已经生成的字节写入私有临时目录，校验后一次性发布。
 
 因此，新增组件不会改变文件层；调整目录布局不会影响清洗和报告；修改 JSON 或 diff 时也不需要碰流水线。
-ClinDB 的 5 份论文和 arXiv 组件组合只存在于仓库内实验脚本，通用模块没有硬编码论文名。
+ClinDB 的 5 份论文、历史 arXiv 单组件组合和当前 first-batch 组合只存在于两个仓库内实验脚本，通用模块没有硬编码
+论文名或业务组件。
 
 ## 3. 输入怎样保持原样
 
@@ -154,3 +155,21 @@ artifact store 先在同一日期的 `runs/` 下建立本次专用临时目录�
 
 实际运行方法见
 [`run-local-clindb-arxiv-experiment.md`](../guides/run-local-clindb-arxiv-experiment.md)。
+
+同日又使用 `design/0006` 的 8 组件流水线完成 ClinDB 第一批保存型实验：
+
+| 项目 | 结果 |
+| --- | --- |
+| 运行 ID | `clindb-first-batch-v1` |
+| 输出位置 | `artifacts/2026-08-22/runs/clindb-first-batch-v1/` |
+| 文档状态 | 5/5 `success` |
+| 实际修改 | dmp 47、ejhf 9、jama 79、sim 3、springer 17，共 155 条 |
+| 第二次运行 | 5/5 `success`，合计 0 条修改 |
+| 输出校验 | 5/5 `cleaned.md` 与 `current_sha256` 一致 |
+| 输入只读 | 5/5 运行前后字节和哈希不变 |
+| 内容反例 | JAMA Abstract 前内容不变；Springer 两条合法 arXiv 引用保留；图片引用文字不变 |
+| 权限 | 运行目录 `0700`，产物文件 `0600` |
+
+当前完整运行方法见
+[`run-local-clindb-first-batch-experiment.md`](../guides/run-local-clindb-first-batch-experiment.md)。实验层的文件、
+JSON、diff 和权限契约没有因组件增多而改变。
