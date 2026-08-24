@@ -355,18 +355,22 @@ p {
   border-left: 1px solid #dcdbd3;
 }
 
-.diff-host,
-.diff-host > .cm-mergeView {
+.diff-host {
   height: 510px;
 }
 
-.diff-host .cm-mergeViewEditors {
+.diff-host > .cm-mergeView {
   height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.diff-host .cm-mergeViewEditors {
+  min-height: 100%;
 }
 
 .diff-host .cm-editor {
   min-width: 0;
-  height: 100%;
 }
 
 .changes-panel {

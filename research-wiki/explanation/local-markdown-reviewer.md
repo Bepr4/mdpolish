@@ -93,10 +93,10 @@ Markdown 只作为文本交给 CodeMirror，不进入 `innerHTML`。第一版不
 
 ## 7. 当前验证结果和边界
 
-2026-08-23 使用 Python 3.13.11 和当前用户 nvm 中的 Node.js 24.19.0 完成：
+2026-08-24 使用 Python 3.13.11 和当前用户 nvm 中的 Node.js 24.19.0 完成：
 
 - Python Ruff、mypy 和 229 项 pytest 通过；
-- reviewer ESLint、TypeScript、6 项 Vitest 和生产构建通过；
+- reviewer ESLint、TypeScript、9 项 Vitest 和生产构建通过；
 - 新运行 `clindb-first-batch-reviewer-v1` 的 5 份论文全部 `success`，共 155 条实际修改；
 - 5 份原文运行前后哈希不变；
 - 本地 API 成功校验 5 份文档、8 个组件和 40 个组件阶段；
