@@ -24,7 +24,7 @@ class HtmlRow:
 
 @dataclass(frozen=True, slots=True)
 class HtmlTable:
-    """Exact source ranges needed by table cleaning components."""
+    """Exact source ranges needed by table cleaning modifiers."""
 
     start: int
     end: int

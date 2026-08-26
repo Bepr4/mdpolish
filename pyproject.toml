@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mdpolish"
-version = "0.1.0"
-description = "Deterministic in-memory core for composing Markdown cleaning components"
+version = "0.2.0"
+description = "Deterministic functional core for composing exact Markdown modifiers"
 requires-python = ">=3.11"
 dependencies = []
 

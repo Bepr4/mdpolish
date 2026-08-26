@@ -1,12 +1,11 @@
-"""Approved public API for the first mdpolish in-memory core."""
+"""Public API for the project-independent mdpolish in-memory core."""
 
-from mdpolish.component import Component, ComponentContractError
-from mdpolish.edits import AppliedBatch, EditValidationError, apply_component_batch, validate_component_batch
+from mdpolish.edits import AppliedBatch, EditValidationError, apply_modifier_batch, validate_modifier_batch
 from mdpolish.models import (
     Change,
-    ComponentInfo,
     DocumentSnapshot,
     ErrorStage,
+    ModifierInfo,
     ProposalReference,
     ProposedChange,
     ResidualProposal,
@@ -17,17 +16,20 @@ from mdpolish.models import (
     TransformResult,
     markdown_sha256,
 )
+from mdpolish.modifier import Modifier, ModifierContractError, ModifierFunction
 from mdpolish.pipeline import Pipeline, PipelineContractError
+from mdpolish.regex import regex_replace
 
 __all__ = [
     "AppliedBatch",
     "Change",
-    "Component",
-    "ComponentContractError",
-    "ComponentInfo",
     "DocumentSnapshot",
     "EditValidationError",
     "ErrorStage",
+    "Modifier",
+    "ModifierContractError",
+    "ModifierFunction",
+    "ModifierInfo",
     "Pipeline",
     "PipelineContractError",
     "ProposalReference",
@@ -38,7 +40,8 @@ __all__ = [
     "TextEdit",
     "TextSpan",
     "TransformResult",
-    "apply_component_batch",
+    "apply_modifier_batch",
     "markdown_sha256",
-    "validate_component_batch",
+    "regex_replace",
+    "validate_modifier_batch",
 ]

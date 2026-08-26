@@ -25,6 +25,9 @@ artifacts/
 outputs/
 experiments/
 research-wiki/scratch/
+!research-wiki/scratch/
+research-wiki/scratch/*
+!research-wiki/scratch/.gitkeep
 *.cleaned.md
 report.json
 
