@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from difflib import unified_diff
 from typing import TypeAlias
 
+from mdpolish._artifact_replay import (
+    ReplayChange,
+    ReplayComponent,
+    ReplayError,
+    replay_change_chain,
+)
 from mdpolish.models import (
     Change,
     ComponentInfo,
@@ -17,15 +23,13 @@ from mdpolish.models import (
     RunStatus,
     TextEdit,
     TransformResult,
-    markdown_sha256,
 )
 
 JsonValue: TypeAlias = bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
 JsonObject: TypeAlias = dict[str, JsonValue]
 
 
-class ReportingError(ValueError):
-    """A core result cannot be represented without losing its audit contract."""
+ReportingError = ReplayError
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,99 +119,38 @@ def _run_error_json(error: RunError) -> JsonObject:
     }
 
 
-def _line_column(markdown: str, offset: int) -> tuple[int, int]:
-    if offset < 0 or offset > len(markdown):
-        raise ReportingError("a change offset is outside its recorded snapshot")
-
-    line = 1
-    column = 1
-    position = 0
-    while position < offset:
-        character = markdown[position]
-        if character == "\r":
-            line += 1
-            column = 1
-            if position + 1 < offset and markdown[position + 1] == "\n":
-                position += 2
-            else:
-                position += 1
-        elif character == "\n":
-            line += 1
-            column = 1
-            position += 1
-        else:
-            column += 1
-            position += 1
-    return line, column
-
-
-def _validate_change_identity(change: Change, components: tuple[ComponentInfo, ...]) -> None:
-    if change.component_position < 0 or change.component_position >= len(components):
-        raise ReportingError("a change has no matching component position")
-    component = components[change.component_position]
-    if change.component_id != component.component_id or change.component_version != component.version:
-        raise ReportingError("a change identity does not match the recorded component")
-    if change.proposal_ref.component_position != change.component_position:
-        raise ReportingError("a change proposal reference has the wrong component position")
-    if change.proposal_ref.snapshot_sha256 != change.before_sha256:
-        raise ReportingError("a change proposal reference targets the wrong snapshot")
-
-
 def _replay_changes(input_markdown: str, result: TransformResult) -> tuple[tuple[tuple[int, int], ...], str]:
-    if markdown_sha256(input_markdown) != result.input_sha256:
-        raise ReportingError("input Markdown does not match the transform result")
-
-    current = input_markdown
-    locations: list[tuple[int, int]] = []
-    cursor = 0
-    while cursor < len(result.changes):
-        first = result.changes[cursor]
-        batch_key = (first.component_position, first.before_sha256, first.after_sha256)
-        batch: list[Change] = []
-        while cursor < len(result.changes):
-            candidate = result.changes[cursor]
-            candidate_key = (candidate.component_position, candidate.before_sha256, candidate.after_sha256)
-            if candidate_key != batch_key:
-                break
-            batch.append(candidate)
-            cursor += 1
-
-        if markdown_sha256(current) != first.before_sha256:
-            raise ReportingError("a change batch does not follow the recorded snapshot chain")
-
-        for change in batch:
-            _validate_change_identity(change, result.components)
-            if change.before_sha256 != first.before_sha256 or change.after_sha256 != first.after_sha256:
-                raise ReportingError("a change batch contains inconsistent snapshot hashes")
-            if change.span.end > len(current):
-                raise ReportingError("a change span is outside its recorded snapshot")
-            if len(change.before) != change.span.end - change.span.start:
-                raise ReportingError("a change before value does not match its span length")
-            if current[change.span.start : change.span.end] != change.before:
-                raise ReportingError("a change before value does not match its recorded snapshot")
-            locations.append(_line_column(current, change.span.start))
-
-        application_order = sorted(
-            batch,
-            key=lambda change: (
-                change.span.start,
-                change.span.end,
-                change.proposal_ref.proposal_index,
-                change.edit_index,
-            ),
-            reverse=True,
-        )
-        for change in application_order:
-            current = current[: change.span.start] + change.after + current[change.span.end :]
-        if markdown_sha256(current) != first.after_sha256:
-            raise ReportingError("replayed changes do not produce the recorded batch hash")
-
     current_markdown = result.output_markdown if result.status is RunStatus.SUCCESS else result.partial_markdown
     if current_markdown is None:
         raise ReportingError("a transform result does not contain its status-specific Markdown")
-    if current != current_markdown or markdown_sha256(current) != result.current_sha256:
-        raise ReportingError("replayed changes do not produce the transform result's current snapshot")
-    return tuple(locations), current
+    replayed = replay_change_chain(
+        input_markdown=input_markdown,
+        input_sha256=result.input_sha256,
+        components=tuple(ReplayComponent(item.component_id, item.version) for item in result.components),
+        changes=tuple(
+            ReplayChange(
+                component_id=change.component_id,
+                component_version=change.component_version,
+                component_position=change.component_position,
+                proposal_component_position=change.proposal_ref.component_position,
+                proposal_snapshot_sha256=change.proposal_ref.snapshot_sha256,
+                proposal_index=change.proposal_ref.proposal_index,
+                edit_index=change.edit_index,
+                start=change.span.start,
+                end=change.span.end,
+                before=change.before,
+                after=change.after,
+                before_sha256=change.before_sha256,
+                after_sha256=change.after_sha256,
+            )
+            for change in result.changes
+        ),
+        current_sha256=result.current_sha256,
+        current_markdown=current_markdown,
+        include_zero_change_stages=False,
+    )
+    locations = tuple((item.line, item.column) for item in replayed.changes)
+    return locations, replayed.current_markdown
 
 
 def _change_json(change: Change, location: tuple[int, int]) -> JsonObject:

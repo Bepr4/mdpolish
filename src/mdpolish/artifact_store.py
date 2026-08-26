@@ -131,7 +131,9 @@ def _validate_bundle(
     *,
     run_date: str,
     run_id: str,
+    run_directory: Path,
     manifest_json: bytes,
+    review_locator_json: bytes,
     documents: tuple[StoredDocument, ...],
 ) -> None:
     manifest = _json_object(manifest_json, "manifest")
@@ -216,6 +218,50 @@ def _validate_bundle(
     if run.get("status") != overall_status or manifest.get("summary") != expected_summary:
         raise ArtifactStoreError("manifest status or summary does not match its documents")
 
+    locator = _json_object(review_locator_json, "review locator")
+    if locator.get("schema_version") != 1:
+        raise ArtifactStoreError("review locator schema_version must be 1")
+    locator_run = _nested_object(locator, "run", "review locator")
+    expected_run = {
+        "run_id": run_id,
+        "run_directory": str(run_directory.resolve(strict=False)),
+        "manifest_path": "manifest.json",
+    }
+    if locator_run != expected_run:
+        raise ArtifactStoreError("review locator run identity does not match the target path")
+
+    locator_documents = locator.get("documents")
+    if not isinstance(locator_documents, list) or len(locator_documents) != len(documents):
+        raise ArtifactStoreError("review locator documents do not match the stored documents")
+    for position, document in enumerate(documents):
+        raw_locator_document = locator_documents[position]
+        if not isinstance(raw_locator_document, dict) or not all(
+            isinstance(key, str) for key in raw_locator_document
+        ):
+            raise ArtifactStoreError("review locator documents must be JSON objects")
+        locator_document = cast(dict[str, object], raw_locator_document)
+        source_path_value = locator_document.get("source_path")
+        if not isinstance(source_path_value, str) or "\0" in source_path_value:
+            raise ArtifactStoreError("review locator source_path must be an absolute path")
+        source_path = Path(source_path_value)
+        if not source_path.is_absolute() or source_path.resolve(strict=False) != source_path:
+            raise ArtifactStoreError("review locator source_path must be an absolute resolved path")
+
+        manifest_index = cast(dict[str, object], document_indexes[position])
+        expected_locator_document = {
+            "document_id": document.document_id,
+            "source_path": source_path_value,
+            "input_sha256": manifest_index.get("input_sha256"),
+        }
+        if locator_document != expected_locator_document:
+            raise ArtifactStoreError("review locator document identity does not match the manifest")
+        try:
+            source_bytes = source_path.read_bytes()
+        except OSError as error:
+            raise ArtifactStoreError("review locator source_path must identify a readable regular file") from error
+        if not source_path.is_file() or sha256(source_bytes).hexdigest() != manifest_index.get("input_sha256"):
+            raise ArtifactStoreError("review locator source file does not match its input hash")
+
 
 def _rename_no_replace(source: Path, target: Path) -> None:
     directory_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -235,6 +281,7 @@ def publish_run(
     run_date: str,
     run_id: str,
     manifest_json: bytes,
+    review_locator_json: bytes,
     documents: tuple[StoredDocument, ...],
 ) -> Path:
     """Publish one complete run directory without replacing an existing run."""
@@ -256,7 +303,9 @@ def publish_run(
     _validate_bundle(
         run_date=run_date,
         run_id=run_id,
+        run_directory=artifacts_root / run_date / "runs" / run_id,
         manifest_json=manifest_json,
+        review_locator_json=review_locator_json,
         documents=documents,
     )
 
@@ -279,6 +328,7 @@ def publish_run(
                 _write_private_file(document_directory / "changes.diff", document.diff)
 
         _write_private_file(temporary_directory / "manifest.json", manifest_json)
+        _write_private_file(temporary_directory / "review-locator.json", review_locator_json)
         _rename_no_replace(temporary_directory, final_directory)
     except Exception:
         if temporary_directory.exists():

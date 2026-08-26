@@ -9,6 +9,8 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+reviewer/node_modules/
+reviewer/coverage/
 
 # Real documents and private datasets
 data/
@@ -22,6 +24,7 @@ uploads/
 artifacts/
 outputs/
 experiments/
+research-wiki/scratch/
 *.cleaned.md
 report.json
 

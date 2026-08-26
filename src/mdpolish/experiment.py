@@ -276,6 +276,31 @@ def _manifest_payload(
     }
 
 
+def _review_locator_payload(
+    *,
+    run_id: str,
+    run_directory: Path,
+    documents: tuple[_PreparedDocument, ...],
+) -> JsonObject:
+    document_values: list[JsonValue] = [
+        {
+            "document_id": document.input.document_id,
+            "source_path": str(document.resolved_path),
+            "input_sha256": document.input_sha256,
+        }
+        for document in documents
+    ]
+    return {
+        "schema_version": 1,
+        "run": {
+            "run_id": run_id,
+            "run_directory": str(run_directory.resolve(strict=False)),
+            "manifest_path": "manifest.json",
+        },
+        "documents": document_values,
+    }
+
+
 def run_experiment(
     *,
     pipeline: Pipeline,
@@ -365,6 +390,13 @@ def run_experiment(
         run_date=run_date,
         run_id=run_id,
         manifest_json=encode_json(manifest),
+        review_locator_json=encode_json(
+            _review_locator_payload(
+                run_id=run_id,
+                run_directory=final_directory,
+                documents=prepared,
+            )
+        ),
         documents=stored_documents,
     )
 
