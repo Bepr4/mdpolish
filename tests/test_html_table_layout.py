@@ -3,13 +3,13 @@ from __future__ import annotations
 import pytest
 
 from mdpolish import Pipeline, RunStatus
-from mdpolish.components import HtmlTableLayoutComponent
+from mdpolish.modifiers import html_table_layout
 
 TABLE = '<table class="x"><tr><td colspan="2">A</td></tr><tr><td>B</td><td>C</td></tr></table>'
 
 
 def transform(markdown: str):  # type: ignore[no-untyped-def]
-    return Pipeline([HtmlTableLayoutComponent()]).transform(markdown)
+    return Pipeline([html_table_layout()]).transform(markdown)
 
 
 def test_expands_rows_without_changing_tags_attributes_or_cells() -> None:
@@ -57,7 +57,7 @@ def test_mixed_multiline_or_non_strict_tables_are_preserved(markdown: str) -> No
 
 
 def test_successful_output_is_idempotent() -> None:
-    pipeline = Pipeline([HtmlTableLayoutComponent()])
+    pipeline = Pipeline([html_table_layout()])
     first = pipeline.transform(TABLE)
     assert first.output_markdown is not None
     assert pipeline.transform(first.output_markdown).changes == ()

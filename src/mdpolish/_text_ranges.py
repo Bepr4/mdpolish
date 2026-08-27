@@ -1,4 +1,4 @@
-"""Exact physical-line ranges shared by text cleaning components."""
+"""Exact physical-line ranges shared by text cleaning modifiers."""
 
 from __future__ import annotations
 

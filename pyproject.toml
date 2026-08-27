@@ -4,12 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mdpolish"
-version = "0.1.0"
-description = "Deterministic in-memory core for composing Markdown cleaning components"
+version = "0.3.0"
+description = "Deterministic functional core for composing exact Markdown modifiers"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
+frequency = [
+    "wordfreq>=3.1.1,<4",
+]
+lexical = [
+    "pyphen>=0.18.1,<1",
+    "pyspellchecker>=0.9,<1",
+]
 dev = [
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",

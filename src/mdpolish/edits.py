@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from mdpolish.models import (
     Change,
-    ComponentInfo,
     DocumentSnapshot,
+    ModifierInfo,
     ProposalReference,
     ProposedChange,
     TextEdit,
@@ -15,12 +15,12 @@ from mdpolish.models import (
 
 
 class EditValidationError(ValueError):
-    """A component edit batch cannot be applied safely."""
+    """A modifier edit batch cannot be applied safely."""
 
 
 @dataclass(frozen=True, slots=True)
 class AppliedBatch:
-    """The new snapshot and audit entries from one atomic component batch."""
+    """The new snapshot and audit entries from one atomic modifier batch."""
 
     snapshot: DocumentSnapshot
     changes: tuple[Change, ...]
@@ -47,21 +47,21 @@ def _edits_conflict(left: TextEdit, right: TextEdit) -> bool:
     return max(left_span.start, right_span.start) < min(left_span.end, right_span.end)
 
 
-def validate_component_batch(
+def validate_modifier_batch(
     snapshot: DocumentSnapshot,
     proposals: tuple[ProposedChange, ...],
 ) -> tuple[_IndexedEdit, ...]:
-    """Validate a complete component batch without changing the snapshot."""
+    """Validate a complete modifier batch without changing the snapshot."""
     if not isinstance(snapshot, DocumentSnapshot):
         raise TypeError("snapshot must be a DocumentSnapshot")
     if not isinstance(proposals, tuple):
-        raise EditValidationError("component proposals must be a tuple")
+        raise EditValidationError("modifier proposals must be a tuple")
 
     indexed_edits: list[_IndexedEdit] = []
     seen_edits: set[TextEdit] = set()
     for proposal_index, proposal in enumerate(proposals):
         if not isinstance(proposal, ProposedChange):
-            raise EditValidationError("a component batch must contain only ProposedChange values")
+            raise EditValidationError("a modifier batch must contain only ProposedChange values")
         if proposal.snapshot_sha256 != snapshot.sha256:
             raise EditValidationError("a proposal targets a stale document snapshot")
         for edit_index, edit in enumerate(proposal.edits):
@@ -72,7 +72,7 @@ def validate_component_batch(
             if snapshot.markdown[edit.span.start : edit.span.end] != edit.expected_text:
                 raise EditValidationError("an edit's expected_text does not match the document snapshot")
             if edit in seen_edits:
-                raise EditValidationError("a component batch contains a duplicate edit")
+                raise EditValidationError("a modifier batch contains a duplicate edit")
             seen_edits.add(edit)
             indexed_edits.append(
                 _IndexedEdit(
@@ -86,19 +86,19 @@ def validate_component_batch(
     for left_index, left in enumerate(indexed_edits):
         for right in indexed_edits[left_index + 1 :]:
             if _edits_conflict(left.edit, right.edit):
-                raise EditValidationError("a component batch contains conflicting edit ranges")
+                raise EditValidationError("a modifier batch contains conflicting edit ranges")
 
     return tuple(indexed_edits)
 
 
-def apply_component_batch(
+def apply_modifier_batch(
     snapshot: DocumentSnapshot,
     proposals: tuple[ProposedChange, ...],
-    component: ComponentInfo,
-    component_position: int,
+    modifier: ModifierInfo,
+    modifier_position: int,
 ) -> AppliedBatch:
-    """Atomically apply one fully validated component batch."""
-    indexed_edits = validate_component_batch(snapshot, proposals)
+    """Atomically apply one fully validated modifier batch."""
+    indexed_edits = validate_modifier_batch(snapshot, proposals)
     if not indexed_edits:
         return AppliedBatch(snapshot=snapshot, changes=())
 
@@ -129,11 +129,11 @@ def apply_component_batch(
     )
     changes = tuple(
         Change(
-            component_id=component.component_id,
-            component_version=component.version,
-            component_position=component_position,
+            modifier_id=modifier.modifier_id,
+            modifier_version=modifier.version,
+            modifier_position=modifier_position,
             proposal_ref=ProposalReference(
-                component_position=component_position,
+                modifier_position=modifier_position,
                 snapshot_sha256=snapshot.sha256,
                 proposal_index=item.proposal_index,
             ),

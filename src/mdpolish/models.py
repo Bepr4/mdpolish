@@ -94,7 +94,7 @@ class TextEdit:
 
 @dataclass(frozen=True, slots=True)
 class ProposedChange:
-    """One atomic, automatically applicable action proposed by a component."""
+    """One atomic, automatically applicable action proposed by a modifier."""
 
     snapshot_sha256: str
     reason: str
@@ -113,10 +113,10 @@ class ProposedChange:
 
 
 @dataclass(frozen=True, slots=True)
-class ComponentInfo:
-    """Validated, immutable component metadata recorded in a run."""
+class ModifierInfo:
+    """Validated, immutable modifier metadata recorded in a run."""
 
-    component_id: str
+    modifier_id: str
     version: str
     parameters: Parameters
     applicability: str
@@ -126,13 +126,13 @@ class ComponentInfo:
 class ProposalReference:
     """A deterministic reference scoped to one transform result."""
 
-    component_position: int
+    modifier_position: int
     snapshot_sha256: str
     proposal_index: int
 
     def __post_init__(self) -> None:
-        if type(self.component_position) is not int or self.component_position < 0:
-            raise ValueError("component_position must be a non-negative integer")
+        if type(self.modifier_position) is not int or self.modifier_position < 0:
+            raise ValueError("modifier_position must be a non-negative integer")
         if type(self.proposal_index) is not int or self.proposal_index < 0:
             raise ValueError("proposal_index must be a non-negative integer")
         _require_sha256(self.snapshot_sha256, "snapshot_sha256")
@@ -142,9 +142,9 @@ class ProposalReference:
 class Change:
     """One text edit that was actually applied."""
 
-    component_id: str
-    component_version: str
-    component_position: int
+    modifier_id: str
+    modifier_version: str
+    modifier_position: int
     proposal_ref: ProposalReference
     edit_index: int
     reason: str
@@ -159,9 +159,9 @@ class Change:
 class ResidualProposal:
     """A valid proposal found by the final read-only stability review."""
 
-    component_id: str
-    component_version: str
-    component_position: int
+    modifier_id: str
+    modifier_version: str
+    modifier_position: int
     proposal_ref: ProposalReference
     proposal: ProposedChange
 
@@ -183,11 +183,11 @@ class ErrorStage(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RunError:
-    """A source-safe component, contract, or edit error."""
+    """A source-safe modifier, contract, or edit error."""
 
-    component_id: str
-    component_version: str
-    component_position: int
+    modifier_id: str
+    modifier_version: str
+    modifier_position: int
     stage: ErrorStage
     error_type: str
     message: str
@@ -200,7 +200,7 @@ class TransformResult:
     status: RunStatus
     input_sha256: str
     current_sha256: str
-    components: tuple[ComponentInfo, ...] = ()
+    modifiers: tuple[ModifierInfo, ...] = ()
     changes: tuple[Change, ...] = ()
     errors: tuple[RunError, ...] = ()
     residual_proposals: tuple[ResidualProposal, ...] = ()
@@ -212,7 +212,7 @@ class TransformResult:
         _require_sha256(self.current_sha256, "current_sha256")
         if not isinstance(self.status, RunStatus):
             raise TypeError("status must be a RunStatus")
-        for field_name in ("components", "changes", "errors", "residual_proposals"):
+        for field_name in ("modifiers", "changes", "errors", "residual_proposals"):
             if not isinstance(getattr(self, field_name), tuple):
                 raise TypeError(f"{field_name} must be a tuple")
 

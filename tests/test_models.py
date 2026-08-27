@@ -95,13 +95,13 @@ def test_proposal_requires_reason_edits_and_one_matching_digest() -> None:
 
 def test_transform_result_enforces_status_specific_output_fields() -> None:
     snapshot = DocumentSnapshot("abc")
-    error = RunError("component", "1.0.0", 0, ErrorStage.TRANSFORM, "ExampleError", "safe")
+    error = RunError("modifier", "1.0.0", 0, ErrorStage.TRANSFORM, "ExampleError", "safe")
     edit = TextEdit(snapshot.sha256, TextSpan(0, 1), "a", "A")
     proposal = ProposedChange(snapshot.sha256, "reason", (edit,))
     residual = ResidualProposal(
-        component_id="component",
-        component_version="1.0.0",
-        component_position=0,
+        modifier_id="modifier",
+        modifier_version="1.0.0",
+        modifier_position=0,
         proposal_ref=ProposalReference(0, snapshot.sha256, 0),
         proposal=proposal,
     )
