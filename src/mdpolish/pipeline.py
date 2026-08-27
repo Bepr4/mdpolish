@@ -222,7 +222,7 @@ class Pipeline:
                 return tuple(modifier_infos), self._run_error(
                     modifier_info=None,
                     position=position,
-                    stage=ErrorStage.TRANSFORM,
+                    stage=ErrorStage.PREFLIGHT,
                     error=error,
                     unexpected_message="a pipeline entry is not a Modifier instance",
                 )
@@ -232,7 +232,7 @@ class Pipeline:
                 return tuple(modifier_infos), self._run_error(
                     modifier_info=None,
                     position=position,
-                    stage=ErrorStage.TRANSFORM,
+                    stage=ErrorStage.PREFLIGHT,
                     error=error,
                     unexpected_message="modifier metadata does not satisfy the modifier contract",
                 )
@@ -242,7 +242,7 @@ class Pipeline:
                 return tuple(modifier_infos), self._run_error(
                     modifier_info=modifier_info,
                     position=position,
-                    stage=ErrorStage.TRANSFORM,
+                    stage=ErrorStage.PREFLIGHT,
                     error=duplicate_error,
                     unexpected_message="pipeline modifier_id values must be unique",
                 )

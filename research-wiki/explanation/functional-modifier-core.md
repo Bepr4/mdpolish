@@ -83,8 +83,9 @@ Python 不能沙箱隔离任意调用方函数。外部函数若私下写文件�
 
 ## 6. 当前通用能力与边界
 
-除了核心，发布包只提供：
+除了核心，当前包只提供：
 
+- `build_review_document()` / `render_markdown_report()`：验证已有结果并生成内存评审视图或 Markdown 报告字符串；
 - `regex_replace()`：把非空正则匹配转换为精确编辑；
 - `mapped_line_join()`：按调用方映射合并跨行片段，库不附带词表；
 - `html_table_entity_unescape()`：在严格表格单元格文本中解除一层受支持的实体转义；
@@ -93,5 +94,6 @@ Python 不能沙箱隔离任意调用方函数。外部函数若私下写文件�
 HTML 能力使用失败关闭的词法子集，不是完整 HTML parser，也不识别 Markdown 围栏。正则工厂只保证定位和执行契约，
 不保证调用方正则的业务语义正确。
 
-当前没有默认流水线、文件适配器、CLI、profile、配置加载、批处理、artifact、评审器或项目规则集。安装或导入库不会
-自动修改任何文本。实际安装、示例和当前检查命令只以根目录 [`README.md`](../../README.md) 为准。
+当前没有默认流水线、文件适配器、CLI、profile、配置加载、批处理、artifact、报告文件、Web/桌面评审器或项目规则集。
+安装或导入库不会自动修改任何文本。评审投影的重放机制与边界见 [`review-projection.md`](review-projection.md)；实际安装、
+示例和当前检查命令只以根目录 [`README.md`](../../README.md) 为准。
