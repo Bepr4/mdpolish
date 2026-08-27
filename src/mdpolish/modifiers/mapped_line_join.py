@@ -14,6 +14,11 @@ word-splitting problem, while Enchant/Hunspell depend on system dictionaries,
 so those libraries are not runtime backends here. No backend is treated as
 ground truth or used for edit-distance correction.
 
+The bundled ``pyspellchecker`` language dictionaries do not support
+case-sensitive lookup. A lexical rule selecting that backend must explicitly
+set ``case_sensitive=False``; the unsupported combination is rejected while
+the modifier is built, without switching backend or inspecting source text.
+
 Public rules support exact fragments, named regular expressions, a right-side
 condition at a logical line end, explicit keep/veto rules, and local dictionary
 candidate selection. A join may preserve the physical boundary, delete it,
@@ -785,6 +790,11 @@ def _validate_rule(rule: LineJoinRule) -> tuple[re.Pattern[str] | None, re.Patte
         raise ModifierContractError("line join backend must be a LexiconBackend value")
     if not isinstance(rule.language, str) or not rule.language.strip():
         raise ModifierContractError("line join lexical language must be a non-empty string")
+    if rule.backend is LexiconBackend.SPELLCHECKER and rule.case_sensitive:
+        raise ModifierContractError(
+            f"line join rule {rule.rule_id!r}: pyspellchecker bundled language dictionaries do not support "
+            "case_sensitive=True; set case_sensitive=False explicitly to use this backend"
+        )
     if rule.separator not in {"", "-"}:
         raise ModifierContractError("line join lexical separator must be '-' or empty")
     if not isinstance(rule.candidate_forms, tuple) or any(
@@ -1363,7 +1373,7 @@ def mapped_line_join(
 
     return Modifier(
         modifier_id="markdown.mapped_line_join",
-        version="2.0.0",
+        version="2.0.1",
         parameters={
             "conflict_policy": conflict_policy.value,
             "max_intervening_blank_lines": max_intervening_blank_lines,
