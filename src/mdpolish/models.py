@@ -177,6 +177,7 @@ class RunStatus(StrEnum):
 class ErrorStage(StrEnum):
     """The pipeline phase in which an error occurred."""
 
+    PREFLIGHT = "preflight"
     TRANSFORM = "transform"
     FINAL_REVIEW = "final_review"
 

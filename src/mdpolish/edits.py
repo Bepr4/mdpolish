@@ -34,6 +34,35 @@ class _IndexedEdit:
     edit: TextEdit
 
 
+def _edit_order_key(item: _IndexedEdit) -> tuple[int, int, int, int]:
+    edit = item.edit
+    return (edit.span.start, edit.span.end, item.proposal_index, item.edit_index)
+
+
+def _ordered_indexed_edits(
+    indexed_edits: tuple[_IndexedEdit, ...],
+    *,
+    reverse: bool = False,
+) -> tuple[_IndexedEdit, ...]:
+    """返回执行与评审重放共用的唯一编辑顺序。"""
+    return tuple(sorted(indexed_edits, key=_edit_order_key, reverse=reverse))
+
+
+def _apply_validated_edits(
+    snapshot: DocumentSnapshot,
+    indexed_edits: tuple[_IndexedEdit, ...],
+) -> DocumentSnapshot:
+    """应用已经验证的批次, 但不生成审计记录。"""
+    if not indexed_edits:
+        return snapshot
+
+    markdown = snapshot.markdown
+    for item in _ordered_indexed_edits(indexed_edits, reverse=True):
+        edit = item.edit
+        markdown = markdown[: edit.span.start] + edit.replacement + markdown[edit.span.end :]
+    return DocumentSnapshot(markdown)
+
+
 def _edits_conflict(left: TextEdit, right: TextEdit) -> bool:
     left_span = left.span
     right_span = right.span
@@ -102,31 +131,8 @@ def apply_modifier_batch(
     if not indexed_edits:
         return AppliedBatch(snapshot=snapshot, changes=())
 
-    markdown = snapshot.markdown
-    application_order = sorted(
-        indexed_edits,
-        key=lambda item: (
-            item.edit.span.start,
-            item.edit.span.end,
-            item.proposal_index,
-            item.edit_index,
-        ),
-        reverse=True,
-    )
-    for item in application_order:
-        edit = item.edit
-        markdown = markdown[: edit.span.start] + edit.replacement + markdown[edit.span.end :]
-
-    updated_snapshot = DocumentSnapshot(markdown)
-    report_order = sorted(
-        indexed_edits,
-        key=lambda item: (
-            item.edit.span.start,
-            item.edit.span.end,
-            item.proposal_index,
-            item.edit_index,
-        ),
-    )
+    updated_snapshot = _apply_validated_edits(snapshot, indexed_edits)
+    report_order = _ordered_indexed_edits(indexed_edits)
     changes = tuple(
         Change(
             modifier_id=modifier.modifier_id,
