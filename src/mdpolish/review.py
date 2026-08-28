@@ -1,4 +1,4 @@
-"""可信解释 TransformResult 的内存评审视图与 Markdown 报告。"""
+"""可信解释 TransformResult 的评审视图、机器投影与 Markdown 报告。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from difflib import unified_diff
 from enum import StrEnum
 from itertools import pairwise
 from json import dumps
-from typing import Never
+from math import isfinite
+from typing import Never, TypeAlias
 
 from mdpolish.edits import _apply_validated_edits, _ordered_indexed_edits, validate_modifier_batch
 from mdpolish.models import (
@@ -15,11 +16,13 @@ from mdpolish.models import (
     DocumentSnapshot,
     ErrorStage,
     ModifierInfo,
+    ProposalReference,
     ProposedChange,
     ResidualProposal,
     RunError,
     RunStatus,
     TextEdit,
+    TextSpan,
     TransformResult,
     markdown_sha256,
 )
@@ -29,11 +32,28 @@ class ReviewBuildError(ValueError):
     """TransformResult 不能被安全地解释为评审视图。"""
 
 
+class ReviewProjectionError(ValueError):
+    """ReviewDocument 不能按正式机器契约投影。"""
+
+
 class ReviewCurrentKind(StrEnum):
     """评审视图中当前全文的结果性质。"""
 
     SUCCESS_OUTPUT = "success_output"
     PARTIAL_OUTPUT = "partial_output"
+
+
+class ReviewDetail(StrEnum):
+    """机器投影允许暴露的正文详细程度。"""
+
+    SUMMARY = "summary"
+    CHANGES = "changes"
+    FULL = "full"
+
+
+JsonScalar: TypeAlias = str | int | float | bool | None
+JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
+ReviewProjection: TypeAlias = dict[str, JsonValue]
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,6 +505,531 @@ def build_review_document(input_markdown: str, result: TransformResult) -> Revie
         raise ReviewBuildError("review build failed: result structure is malformed") from None
 
 
+_SCHEMA_NAME = "mdpolish.review"
+_SCHEMA_VERSION = "1.0"
+_MAX_SAFE_JSON_INTEGER = 2**53 - 1
+_BODY_FIELD_NAMES = frozenset(
+    {
+        "applicability",
+        "expected_text",
+        "markdown",
+        "message",
+        "parameters",
+        "reason",
+        "replacement",
+    }
+)
+_ERROR_CODES = {
+    ErrorStage.PREFLIGHT: "run.preflight_failed",
+    ErrorStage.TRANSFORM: "run.transform_failed",
+    ErrorStage.FINAL_REVIEW: "run.final_review_failed",
+}
+
+
+def _projection_fail(path: str, contract: str) -> Never:
+    raise ReviewProjectionError(f"review projection failed at {path}: {contract}")
+
+
+def _projection_string(value: object, path: str) -> str:
+    if not isinstance(value, str):
+        _projection_fail(path, "value must be a string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        _projection_fail(path, "string must be valid Unicode encodable as UTF-8")
+    return encoded.decode("utf-8")
+
+
+def _projection_nonempty_string(value: object, path: str) -> str:
+    text = _projection_string(value, path)
+    if not text:
+        _projection_fail(path, "string must not be empty")
+    return text
+
+
+def _projection_integer(value: object, path: str, *, minimum: int = 0) -> int:
+    if type(value) is not int:
+        _projection_fail(path, "value must be an integer")
+    if value < minimum or value > _MAX_SAFE_JSON_INTEGER:
+        _projection_fail(path, "integer is outside the interoperable JSON range")
+    return value
+
+
+def _projection_signed_integer(value: object, path: str) -> int:
+    if type(value) is not int:
+        _projection_fail(path, "value must be an integer")
+    if value < -_MAX_SAFE_JSON_INTEGER or value > _MAX_SAFE_JSON_INTEGER:
+        _projection_fail(path, "integer is outside the interoperable JSON range")
+    return value
+
+
+def _projection_sha256(value: object, path: str) -> str:
+    digest = _projection_string(value, path)
+    if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
+        _projection_fail(path, "value must be a lowercase SHA-256 digest")
+    return digest
+
+
+def _projection_detail(value: object) -> ReviewDetail:
+    if not isinstance(value, (ReviewDetail, str)):
+        _projection_fail("detail", "value must be summary, changes, or full")
+    try:
+        return ReviewDetail(value)
+    except ValueError:
+        _projection_fail("detail", "value must be summary, changes, or full")
+
+
+def _projection_parameter(value: object, path: str) -> JsonValue:
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return _projection_string(value, path)
+    if type(value) is int:
+        return _projection_signed_integer(value, path)
+    if isinstance(value, float):
+        if not isfinite(value):
+            _projection_fail(path, "float must be finite")
+        return float(value)
+    if isinstance(value, tuple):
+        return [_projection_parameter(item, f"{path}[{index}]") for index, item in enumerate(value)]
+    _projection_fail(path, "parameter contains an unsupported value")
+
+
+def _projection_parameters(value: object, path: str) -> list[JsonValue]:
+    if not isinstance(value, tuple):
+        _projection_fail(path, "parameters must be a tuple")
+    projected: list[JsonValue] = []
+    seen_keys: set[str] = set()
+    for index, pair in enumerate(value):
+        pair_path = f"{path}[{index}]"
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            _projection_fail(pair_path, "parameter entry must be a key-value tuple")
+        key = _projection_nonempty_string(pair[0], f"{pair_path}[0]")
+        if key in seen_keys:
+            _projection_fail(pair_path, "parameter keys must be unique")
+        seen_keys.add(key)
+        projected.append([key, _projection_parameter(pair[1], f"{pair_path}[1]")])
+    return projected
+
+
+def _projection_text(
+    markdown: object,
+    digest: object,
+    *,
+    include_markdown: bool,
+    path: str,
+) -> ReviewProjection:
+    text = _projection_string(markdown, f"{path}.markdown")
+    projection: ReviewProjection = {
+        "sha256": _projection_sha256(digest, f"{path}.sha256"),
+        "code_point_length": _projection_integer(len(text), f"{path}.code_point_length"),
+    }
+    if include_markdown:
+        projection["markdown"] = text
+    return projection
+
+
+def _projection_modifier(value: object, position: int, detail: ReviewDetail) -> ReviewProjection:
+    path = f"modifiers[{position}]"
+    if not isinstance(value, ModifierInfo):
+        _projection_fail(path, "value must be ModifierInfo")
+    modifier_id = _projection_nonempty_string(value.modifier_id, f"{path}.modifier_id")
+    version = _projection_nonempty_string(value.version, f"{path}.version")
+    parameters = _projection_parameters(value.parameters, f"{path}.parameters")
+    applicability = _projection_nonempty_string(value.applicability, f"{path}.applicability")
+    projection: ReviewProjection = {
+        "position": _projection_integer(position, f"{path}.position"),
+        "modifier_id": modifier_id,
+        "version": version,
+    }
+    if detail is not ReviewDetail.SUMMARY:
+        projection["parameters"] = parameters
+        projection["applicability"] = applicability
+    return projection
+
+
+def _projection_span(value: object, path: str) -> ReviewProjection:
+    if not isinstance(value, TextSpan):
+        _projection_fail(path, "value must be TextSpan")
+    start = _projection_integer(value.start, f"{path}.start")
+    end = _projection_integer(value.end, f"{path}.end")
+    if end < start:
+        _projection_fail(path, "span end must not precede start")
+    return {"start": start, "end": end}
+
+
+def _projection_location(value: object, path: str) -> ReviewProjection:
+    if not isinstance(value, ReviewLocation):
+        _projection_fail(path, "value must be ReviewLocation")
+    return {
+        "line": _projection_integer(value.line, f"{path}.line", minimum=1),
+        "column": _projection_integer(value.column, f"{path}.column", minimum=1),
+    }
+
+
+def _projection_change(
+    value: object,
+    *,
+    stage: ReviewStage,
+    stage_modifier: ModifierInfo,
+    path: str,
+) -> ReviewProjection:
+    if not isinstance(value, ReviewChange):
+        _projection_fail(path, "value must be ReviewChange")
+    change = value.change
+    if not isinstance(change, Change):
+        _projection_fail(f"{path}.change", "value must be Change")
+    if (
+        change.modifier_position != stage.modifier_position
+        or change.modifier_id != stage_modifier.modifier_id
+        or change.modifier_version != stage_modifier.version
+    ):
+        _projection_fail(path, "change identity does not match its stage")
+
+    proposal_ref = change.proposal_ref
+    if not isinstance(proposal_ref, ProposalReference):
+        _projection_fail(f"{path}.proposal_ref", "value must be ProposalReference")
+    proposal_index = _projection_integer(
+        proposal_ref.proposal_index,
+        f"{path}.proposal_ref.proposal_index",
+    )
+    if (
+        proposal_ref.modifier_position != stage.modifier_position
+        or proposal_ref.snapshot_sha256 != stage.before_sha256
+    ):
+        _projection_fail(f"{path}.proposal_ref", "reference does not match its stage")
+
+    edit_index = _projection_integer(change.edit_index, f"{path}.edit_index")
+    reason = _projection_nonempty_string(change.reason, f"{path}.reason")
+    span = _projection_span(change.span, f"{path}.span")
+    before = _projection_string(change.before, f"{path}.before")
+    after = _projection_string(change.after, f"{path}.after")
+    if len(before) != change.span.end - change.span.start or before == after:
+        _projection_fail(path, "change text does not satisfy its span contract")
+    before_sha256 = _projection_sha256(change.before_sha256, f"{path}.before_sha256")
+    after_sha256 = _projection_sha256(change.after_sha256, f"{path}.after_sha256")
+    if before_sha256 != stage.before_sha256 or after_sha256 != stage.after_sha256:
+        _projection_fail(path, "change hashes do not match its stage")
+
+    return {
+        "proposal_index": proposal_index,
+        "edit_index": edit_index,
+        "reason": reason,
+        "location": _projection_location(value.location, f"{path}.location"),
+        "span": span,
+        "before": before,
+        "after": after,
+        "before_sha256": before_sha256,
+        "after_sha256": after_sha256,
+    }
+
+
+def _projection_stage(
+    value: object,
+    *,
+    expected_position: int,
+    modifiers: tuple[ModifierInfo, ...],
+    detail: ReviewDetail,
+) -> tuple[ReviewProjection, int]:
+    path = f"stages[{expected_position}]"
+    if not isinstance(value, ReviewStage):
+        _projection_fail(path, "value must be ReviewStage")
+    position = _projection_integer(value.modifier_position, f"{path}.modifier_position")
+    if position != expected_position or position >= len(modifiers):
+        _projection_fail(path, "stage position does not reference the expected modifier")
+    modifier = modifiers[position]
+    if value.modifier != modifier:
+        _projection_fail(path, "stage modifier does not match root modifier metadata")
+    if not isinstance(value.changes, tuple):
+        _projection_fail(f"{path}.changes", "changes must be a tuple")
+
+    before = _projection_text(
+        value.before_markdown,
+        value.before_sha256,
+        include_markdown=detail is ReviewDetail.FULL,
+        path=f"{path}.before",
+    )
+    after = _projection_text(
+        value.after_markdown,
+        value.after_sha256,
+        include_markdown=detail is ReviewDetail.FULL,
+        path=f"{path}.after",
+    )
+    projected_changes: list[JsonValue] = [
+        _projection_change(
+            review_change,
+            stage=value,
+            stage_modifier=modifier,
+            path=f"{path}.changes[{index}]",
+        )
+        for index, review_change in enumerate(value.changes)
+    ]
+    projection: ReviewProjection = {
+        "modifier_position": position,
+        "before": before,
+        "after": after,
+        "change_count": _projection_integer(len(value.changes), f"{path}.change_count"),
+    }
+    if detail is not ReviewDetail.SUMMARY:
+        projection["changes"] = projected_changes
+    return projection, len(value.changes)
+
+
+def _projection_error(
+    value: object,
+    *,
+    error_index: int,
+    modifiers: tuple[ModifierInfo, ...],
+    detail: ReviewDetail,
+) -> ReviewProjection:
+    path = f"errors[{error_index}]"
+    if not isinstance(value, RunError):
+        _projection_fail(path, "value must be RunError")
+    if not isinstance(value.stage, ErrorStage) or value.stage not in _ERROR_CODES:
+        _projection_fail(f"{path}.stage", "error stage is not supported by schema 1.0")
+    position = _projection_integer(value.modifier_position, f"{path}.modifier_position")
+    modifier_id = _projection_nonempty_string(value.modifier_id, f"{path}.modifier_id")
+    modifier_version = _projection_nonempty_string(value.modifier_version, f"{path}.modifier_version")
+    if position < len(modifiers):
+        modifier = modifiers[position]
+        if modifier_id != modifier.modifier_id or modifier_version != modifier.version:
+            _projection_fail(path, "error identity does not match root modifier metadata")
+    elif position != len(modifiers) or value.stage is not ErrorStage.PREFLIGHT:
+        _projection_fail(path, "error position is outside root modifier metadata")
+
+    diagnostic_type = _projection_nonempty_string(value.error_type, f"{path}.diagnostic_type")
+    message = _projection_nonempty_string(value.message, f"{path}.message")
+    projection: ReviewProjection = {
+        "code": _ERROR_CODES[value.stage],
+        "stage": value.stage.value,
+        "modifier_position": position,
+        "modifier_id": modifier_id,
+        "modifier_version": modifier_version,
+    }
+    if detail is not ReviewDetail.SUMMARY:
+        projection["diagnostic_type"] = diagnostic_type
+        projection["message"] = message
+    return projection
+
+
+def _projection_residual_edit(value: object, *, edit_index: int, path: str) -> ReviewProjection:
+    if not isinstance(value, TextEdit):
+        _projection_fail(path, "value must be TextEdit")
+    span = _projection_span(value.span, f"{path}.span")
+    expected_text = _projection_string(value.expected_text, f"{path}.expected_text")
+    replacement = _projection_string(value.replacement, f"{path}.replacement")
+    if len(expected_text) != value.span.end - value.span.start or expected_text == replacement:
+        _projection_fail(path, "residual edit text does not satisfy its span contract")
+    return {
+        "edit_index": _projection_integer(edit_index, f"{path}.edit_index"),
+        "span": span,
+        "expected_text": expected_text,
+        "replacement": replacement,
+    }
+
+
+def _projection_residual(
+    value: object,
+    *,
+    residual_index: int,
+    modifiers: tuple[ModifierInfo, ...],
+    current_sha256: str,
+) -> ReviewProjection:
+    path = f"residual_proposals[{residual_index}]"
+    if not isinstance(value, ResidualProposal):
+        _projection_fail(path, "value must be ResidualProposal")
+    position = _projection_integer(value.modifier_position, f"{path}.modifier_position")
+    if position >= len(modifiers):
+        _projection_fail(path, "residual position is outside root modifier metadata")
+    modifier = modifiers[position]
+    if value.modifier_id != modifier.modifier_id or value.modifier_version != modifier.version:
+        _projection_fail(path, "residual identity does not match root modifier metadata")
+
+    proposal_ref = value.proposal_ref
+    if not isinstance(proposal_ref, ProposalReference):
+        _projection_fail(f"{path}.proposal_ref", "value must be ProposalReference")
+    proposal_index = _projection_integer(
+        proposal_ref.proposal_index,
+        f"{path}.proposal_ref.proposal_index",
+    )
+    if proposal_ref.modifier_position != position or proposal_ref.snapshot_sha256 != current_sha256:
+        _projection_fail(f"{path}.proposal_ref", "reference does not target the current snapshot")
+
+    proposal = value.proposal
+    if not isinstance(proposal, ProposedChange):
+        _projection_fail(f"{path}.proposal", "value must be ProposedChange")
+    snapshot_sha256 = _projection_sha256(proposal.snapshot_sha256, f"{path}.snapshot_sha256")
+    if snapshot_sha256 != current_sha256:
+        _projection_fail(path, "residual proposal does not target the current snapshot")
+    reason = _projection_nonempty_string(proposal.reason, f"{path}.reason")
+    if not isinstance(proposal.edits, tuple) or not proposal.edits:
+        _projection_fail(f"{path}.edits", "edits must be a non-empty tuple")
+    edits: list[JsonValue] = [
+        _projection_residual_edit(edit, edit_index=index, path=f"{path}.edits[{index}]")
+        for index, edit in enumerate(proposal.edits)
+    ]
+    for index, edit in enumerate(proposal.edits):
+        if edit.snapshot_sha256 != current_sha256:
+            _projection_fail(f"{path}.edits[{index}]", "edit does not target the current snapshot")
+    return {
+        "modifier_position": position,
+        "proposal_index": proposal_index,
+        "snapshot_sha256": snapshot_sha256,
+        "reason": reason,
+        "edits": edits,
+    }
+
+
+def _require_no_body_fields(value: JsonValue, path: str = "root") -> None:
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            if key in _BODY_FIELD_NAMES:
+                _projection_fail(path, "summary contains a body-bearing field")
+            _require_no_body_fields(nested, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, nested in enumerate(value):
+            _require_no_body_fields(nested, f"{path}[{index}]")
+
+
+def review_document_to_dict(
+    review: ReviewDocument,
+    *,
+    detail: ReviewDetail | str = ReviewDetail.SUMMARY,
+) -> ReviewProjection:
+    """把可信评审对象投影为 schema 1.0 的普通 JSON 基本值。"""
+    if not isinstance(review, ReviewDocument):
+        _projection_fail("review", "value must be a ReviewDocument")
+    resolved_detail = _projection_detail(detail)
+    if not isinstance(review.status, RunStatus):
+        _projection_fail("review.status", "status is not supported by schema 1.0")
+    if not isinstance(review.current_kind, ReviewCurrentKind):
+        _projection_fail("review.current_kind", "current kind is not supported by schema 1.0")
+    if (review.status is RunStatus.SUCCESS) != (
+        review.current_kind is ReviewCurrentKind.SUCCESS_OUTPUT
+    ):
+        _projection_fail("review.current_kind", "current kind does not match run status")
+    if type(review.stages_complete) is not bool:
+        _projection_fail("review.stages_complete", "value must be a boolean")
+    if not isinstance(review.modifiers, tuple):
+        _projection_fail("review.modifiers", "modifiers must be a tuple")
+    if not isinstance(review.stages, tuple):
+        _projection_fail("review.stages", "stages must be a tuple")
+    if not isinstance(review.errors, tuple):
+        _projection_fail("review.errors", "errors must be a tuple")
+    if not isinstance(review.residual_proposals, tuple):
+        _projection_fail("review.residual_proposals", "residual proposals must be a tuple")
+
+    input_projection = _projection_text(
+        review.input_markdown,
+        review.input_sha256,
+        include_markdown=resolved_detail is ReviewDetail.FULL,
+        path="input",
+    )
+    current_sha256 = _projection_sha256(review.current_sha256, "current.sha256")
+    current_projection = _projection_text(
+        review.current_markdown,
+        current_sha256,
+        include_markdown=resolved_detail is ReviewDetail.FULL,
+        path="current",
+    )
+
+    modifier_projections: list[JsonValue] = [
+        _projection_modifier(modifier, position, resolved_detail)
+        for position, modifier in enumerate(review.modifiers)
+    ]
+    stage_projections: list[JsonValue] = []
+    total_changes = 0
+    for expected_position, stage in enumerate(review.stages):
+        stage_projection, stage_change_count = _projection_stage(
+            stage,
+            expected_position=expected_position,
+            modifiers=review.modifiers,
+            detail=resolved_detail,
+        )
+        stage_projections.append(stage_projection)
+        total_changes += stage_change_count
+
+    error_projections: list[JsonValue] = [
+        _projection_error(
+            error,
+            error_index=index,
+            modifiers=review.modifiers,
+            detail=resolved_detail,
+        )
+        for index, error in enumerate(review.errors)
+    ]
+    residual_projections: list[JsonValue] = [
+        _projection_residual(
+            residual,
+            residual_index=index,
+            modifiers=review.modifiers,
+            current_sha256=current_sha256,
+        )
+        for index, residual in enumerate(review.residual_proposals)
+    ]
+
+    hash_contract: ReviewProjection = {
+        "algorithm": "sha256",
+        "encoding": "utf-8",
+        "normalization": "none",
+    }
+    coordinate_contract: ReviewProjection = {
+        "offset_unit": "unicode_code_point",
+        "span_index_base": 0,
+        "span_end": "exclusive",
+        "location_index_base": 1,
+        "physical_line_endings": ["lf", "crlf", "cr"],
+    }
+    counts: ReviewProjection = {
+        "modifier_count": _projection_integer(len(review.modifiers), "counts.modifier_count"),
+        "completed_stage_count": _projection_integer(
+            len(review.stages),
+            "counts.completed_stage_count",
+        ),
+        "change_count": _projection_integer(total_changes, "counts.change_count"),
+        "error_count": _projection_integer(len(review.errors), "counts.error_count"),
+        "residual_proposal_count": _projection_integer(
+            len(review.residual_proposals),
+            "counts.residual_proposal_count",
+        ),
+    }
+    projection: ReviewProjection = {
+        "schema_name": _SCHEMA_NAME,
+        "schema_version": _SCHEMA_VERSION,
+        "detail": resolved_detail.value,
+        "status": review.status.value,
+        "current_kind": review.current_kind.value,
+        "stages_complete": review.stages_complete,
+        "hash_contract": hash_contract,
+        "coordinate_contract": coordinate_contract,
+        "input": input_projection,
+        "current": current_projection,
+        "counts": counts,
+        "modifiers": modifier_projections,
+        "stages": stage_projections,
+        "errors": error_projections,
+    }
+    if resolved_detail is not ReviewDetail.SUMMARY:
+        projection["residual_proposals"] = residual_projections
+    else:
+        _require_no_body_fields(projection)
+    return projection
+
+
+def render_json_report(
+    review: ReviewDocument,
+    *,
+    detail: ReviewDetail | str = ReviewDetail.SUMMARY,
+) -> str:
+    """把正式机器投影确定地编码为内存 JSON 字符串。"""
+    return dumps(
+        review_document_to_dict(review, detail=detail),
+        ensure_ascii=False,
+        allow_nan=False,
+        indent=2,
+    )
+
+
 def _maximum_run(text: str, character: str) -> int:
     longest = 0
     current = 0
@@ -714,12 +1259,19 @@ def render_markdown_report(review: ReviewDocument, *, residual_limit: int = 20) 
 
 
 __all__ = [
+    "JsonScalar",
+    "JsonValue",
     "ReviewBuildError",
     "ReviewChange",
     "ReviewCurrentKind",
+    "ReviewDetail",
     "ReviewDocument",
     "ReviewLocation",
+    "ReviewProjection",
+    "ReviewProjectionError",
     "ReviewStage",
     "build_review_document",
+    "render_json_report",
     "render_markdown_report",
+    "review_document_to_dict",
 ]
