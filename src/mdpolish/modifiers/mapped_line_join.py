@@ -48,9 +48,9 @@ from importlib.metadata import version as package_version
 from itertools import pairwise
 from typing import Protocol, TypeAlias
 
-from mdpolish._text_ranges import PhysicalLine, physical_lines
 from mdpolish.models import DocumentSnapshot, ProposedChange, TextEdit, TextSpan
 from mdpolish.modifier import Modifier, ModifierContractError
+from mdpolish.text_ranges import PhysicalLine, physical_lines
 
 try:
     from spellchecker import SpellChecker as _SpellChecker  # type: ignore[import-not-found]
@@ -543,7 +543,7 @@ def _scan_lines(markdown: str) -> tuple[_ScannedLine, ...]:
     blank_run = 0
     for index, line in enumerate(lines):
         raw = line.content(markdown)
-        if line.is_blank(markdown):
+        if line.is_empty:
             blank_run += 1
             active_heading = None
             if blank_run > 1:
@@ -1143,7 +1143,7 @@ def _boundary_between(
     if right.physical_index <= left.physical_index:
         raise ModifierContractError("line join scanner produced non-monotonic physical lines")
     intervening = lines[left.physical_index + 1 : right.physical_index]
-    if len(intervening) > max_blank_lines or any(not line.is_blank(markdown) for line in intervening):
+    if len(intervening) > max_blank_lines or any(not line.is_empty for line in intervening):
         return None
     ending = left.physical.line_ending(markdown)
     if not ending or any(line.line_ending(markdown) != ending for line in intervening):

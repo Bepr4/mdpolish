@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from mdpolish._html_table import strict_html_tables
-from mdpolish._text_ranges import line_ending_styles
 from mdpolish.models import DocumentSnapshot, ProposedChange, TextEdit, TextSpan
 from mdpolish.modifier import Modifier
+from mdpolish.text_ranges import line_ending_styles
 
 _REASON = "展开严格单行 HTML 表格的行布局"
 _APPLICABILITY = (
