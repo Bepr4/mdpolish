@@ -10,6 +10,8 @@ from json import dumps
 from math import isfinite
 from typing import Never, TypeAlias
 
+from mdpolish._review_json import ReviewParseError as ReviewParseError
+from mdpolish._review_json import parse_json_report as _parse_json_report
 from mdpolish.edits import _apply_validated_edits, _ordered_indexed_edits, validate_modifier_batch
 from mdpolish.models import (
     Change,
@@ -1028,6 +1030,25 @@ def render_json_report(
         allow_nan=False,
         indent=2,
     )
+
+
+def parse_json_report(
+    report: str,
+    *,
+    expected_detail: ReviewDetail | str | None = None,
+) -> ReviewProjection:
+    """解析并校验正式 review JSON, 但不恢复内部 ReviewDocument。"""
+    if expected_detail is None:
+        resolved_detail = None
+    else:
+        try:
+            resolved_detail = ReviewDetail(expected_detail).value
+        except (TypeError, ValueError):
+            raise ReviewParseError(
+                "review JSON parsing failed at expected_detail: "
+                "value must be summary, changes, or full"
+            ) from None
+    return _parse_json_report(report, expected_detail=resolved_detail)
 
 
 def _maximum_run(text: str, character: str) -> int:
