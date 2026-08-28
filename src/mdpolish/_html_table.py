@@ -175,13 +175,19 @@ def strict_html_tables(markdown: str) -> tuple[HtmlTable, ...]:
         if start < 0:
             break
         opening = _parse_tag(markdown, start)
+        name_end = start + len("<table")
+        if opening is None and (
+            name_end == len(markdown) or markdown[name_end].isspace() or markdown[name_end] in "/>"
+        ):
+            # 无法解析的 table 形开头同样会使后续嵌套关系不可信。
+            break
         if opening is None or opening.closing or opening.name != "table":
             position = start + 1
             continue
         balanced_end = _balanced_table_end(markdown, opening)
         if balanced_end is None:
-            position = opening.end
-            continue
+            # 未闭合外层之后无法证明后续 table 是否位于它内部, 停止发现以失败关闭。
+            break
         table = _strict_table_at(markdown, start, balanced_end)
         if table is not None:
             tables.append(table)

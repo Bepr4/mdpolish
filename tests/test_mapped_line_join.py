@@ -362,7 +362,7 @@ def test_empty_document_and_empty_rule_set_are_no_ops() -> None:
 
 
 def test_installed_package_version_matches_delivery_candidate() -> None:
-    assert distribution_version("mdpolish") == "0.6.0"
+    assert distribution_version("mdpolish") == "0.6.1"
 
 
 def test_parameters_preserve_rule_order_and_record_all_options() -> None:

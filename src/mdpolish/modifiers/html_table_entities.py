@@ -50,7 +50,7 @@ def html_table_entity_unescape() -> Modifier:
 
     return Modifier(
         modifier_id="markdown.html_table_entity_unescape",
-        version="1.0.0",
+        version="1.0.1",
         parameters=(),
         applicability=_APPLICABILITY,
         propose=propose,
